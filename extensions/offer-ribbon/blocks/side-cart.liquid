@@ -1,0 +1,330 @@
+<div id="aio-sidecart-root"></div>
+
+<style>
+#aio-sidecart-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.4);
+  display: none;
+  z-index: 999998;
+}
+#aio-sidecart {
+  position: fixed;
+  top: 0;
+  right: -420px;
+  width: 400px;
+  height: 100%;
+  background: #fff;
+  z-index: 999999;
+  transition: right 0.3s ease;
+  display: flex;
+  flex-direction: column;
+  box-shadow: -4px 0 10px rgba(0,0,0,0.1);
+}
+#aio-sidecart.open { right: 0; }
+#aio-sidecart-header {
+  padding: 12px 15px;
+  font-weight: bold;
+  border-bottom: 1px solid #eee;
+  display: flex;
+  justify-content: space-between;
+}
+#aio-sidecart-banners { display: flex; flex-direction: column; }
+.aio-banner { padding: 10px; font-size: 14px; text-align: center; font-weight: 600; }
+.aio-banner.black { background:#111; color:#fff; }
+.aio-banner.yellow { background:#f5c400; color:#000; }
+.aio-banner.blue { background:#1e2a4a; color:#fff; }
+
+#aio-sidecart-items { flex: 1; overflow: auto; padding: 12px; }
+
+.aio-cart-item { display: flex; gap: 10px; margin-bottom: 14px; }
+.aio-cart-item-image { width: 70px; height: 70px; object-fit: cover; border-radius: 8px; }
+
+.aio-freebie-tag {
+  display:inline-block;
+  background:#f5c400;
+  font-size:11px;
+  padding:2px 6px;
+  border-radius:6px;
+  font-weight:700;
+}
+
+.aio-qty-row {
+  display:flex;
+  gap:8px;
+  align-items:center;
+  margin-top:6px;
+}
+
+.aio-qty-btn {
+  padding:2px 8px;
+  border:1px solid #ccc;
+  cursor:pointer;
+}
+
+.aio-remove-btn {
+  margin-left:10px;
+  color:red;
+  cursor:pointer;
+  font-size:12px;
+}
+
+#aio-sidecart-footer { padding: 12px; border-top: 1px solid #eee; }
+.aio-subtotal-row { display: flex; justify-content: space-between; margin-bottom: 10px; font-weight: 700; }
+</style>
+
+<div id="aio-sidecart-backdrop"></div>
+
+<div id="aio-sidecart">
+  <div id="aio-sidecart-header">
+    <span>Your Cart</span>
+    <button id="aio-close-cart">✕</button>
+  </div>
+
+  <div id="aio-sidecart-banners"></div>
+  <div id="aio-sidecart-items">Loading...</div>
+
+  <div id="aio-sidecart-footer">
+    <div class="aio-subtotal-row">
+      <span>Subtotal</span>
+      <span id="aio-subtotal">₹0</span>
+    </div>
+    <a href="/checkout" class="button" style="display:block;text-align:center;">Checkout</a>
+  </div>
+</div>
+
+<script>
+(function(){
+
+let AIO_BUSY = false;
+
+function extractId(gid){
+  if(!gid) return null;
+  return String(gid).split("/").pop();
+}
+
+function openCart(){
+  document.getElementById("aio-sidecart").classList.add("open");
+  document.getElementById("aio-sidecart-backdrop").style.display = "block";
+  loadCart();
+}
+
+function closeCart(){
+  document.getElementById("aio-sidecart").classList.remove("open");
+  document.getElementById("aio-sidecart-backdrop").style.display = "none";
+}
+
+document.getElementById("aio-close-cart").onclick = closeCart;
+document.getElementById("aio-sidecart-backdrop").onclick = closeCart;
+
+// 🔥 Hijack add to cart
+document.addEventListener("submit", function(e){
+  const form = e.target;
+  if(!form || !form.action || !form.action.includes("/cart/add")) return;
+
+  e.preventDefault();
+  e.stopImmediatePropagation();
+
+  if(AIO_BUSY) return;
+  AIO_BUSY = true;
+
+  fetch("/cart/add.js", { method: "POST", body: new FormData(form) })
+    .then(openCart)
+    .finally(() => setTimeout(() => AIO_BUSY = false, 500));
+}, true);
+
+// ================= CART ACTIONS =================
+
+async function changeQty(key, qty){
+  if(AIO_BUSY) return;
+  AIO_BUSY = true;
+
+  await fetch("/cart/change.js", {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({ id: key, quantity: qty })
+  });
+
+  setTimeout(() => {
+    AIO_BUSY = false;
+    loadCart();
+  }, 400);
+}
+
+// ================= ENGINE =================
+
+async function renderBanners(cart){
+  const c = document.getElementById("aio-sidecart-banners");
+  if(!c) return null;
+  c.innerHTML = "";
+
+  try{
+    const res = await fetch("https://foods-knowledge-essential-cruise.trycloudflare.com/api/evaluate-cart", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify(cart)
+    });
+
+    const result = await res.json();
+
+    (result.banners || []).forEach(b => {
+      let cls = "blue";
+      if(b.type === "bogo") cls = "black";
+      if(b.type === "promo") cls = "yellow";
+      c.innerHTML += `<div class="aio-banner ${cls}">${b.text}</div>`;
+    });
+
+    return result;
+  }catch(e){
+    console.error("Offer engine error", e);
+    return null;
+  }
+}
+
+// ================= FREEBIE SYNC =================
+
+async function syncFreebies(cart, engineResult){
+
+  // FORCE REMOVE ALL FREEBIES IF ENGINE SAYS NONE
+if((engineResult.freebies || []).length === 0){
+  for(const item of cart.items){
+    if(item.properties && item.properties._aio_freebie === "true"){
+      console.log("🧹 Removing orphan freebie", item.variant_id);
+
+      await fetch("/cart/change.js", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({
+          id: item.key,
+          quantity: 0
+        })
+      });
+
+      setTimeout(loadCart, 400);
+      return;
+    }
+  }
+}
+
+
+  try{
+    const freebies = engineResult.freebies || [];
+    const cartVariantIds = cart.items.map(i => String(i.variant_id));
+
+    // ADD
+    for(const free of freebies){
+      const freeId = extractId(free.variantId);
+      if(!cartVariantIds.includes(freeId)){
+        await fetch("/cart/add.js", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({
+            items:[{
+              id: Number(freeId),
+              quantity: 1,
+              properties: { _aio_freebie: "true" }
+            }]
+          })
+        });
+        setTimeout(loadCart, 500);
+        return;
+      }
+    }
+
+    // REMOVE
+    for(const item of cart.items){
+      if(item.properties && item.properties._aio_freebie === "true"){
+        const stillValid = freebies.some(f => extractId(f.variantId) === String(item.variant_id));
+        if(!stillValid){
+          await fetch("/cart/change.js", {
+            method: "POST",
+            headers: {"Content-Type":"application/json"},
+            body: JSON.stringify({ id: item.key, quantity: 0 })
+          });
+          setTimeout(loadCart, 500);
+          return;
+        }
+      }
+    }
+  }catch(e){
+    console.error("Freebie sync error", e);
+  }
+}
+
+// ================= RENDER =================
+
+async function loadCart(){
+  const res = await fetch("/cart.js");
+  const cart = await res.json();
+
+ // First sync freebies based on OLD cart
+const engineResult = await renderBanners(cart);
+if(engineResult){
+  await syncFreebies(cart, engineResult);
+}
+
+// 🔥 RELOAD cart AGAIN after sync
+const res2 = await fetch("/cart.js");
+const newCart = await res2.json();
+
+// 🔥 NOW render banners on FINAL cart
+const finalEngineResult = await renderBanners(newCart);
+
+  let html = "";
+
+  cart.items.forEach(item => {
+    const isFree = item.properties && item.properties._aio_freebie === "true";
+
+    html += `
+      <div class="aio-cart-item">
+        <img class="aio-cart-item-image" src="${item.image}" />
+        <div style="flex:1">
+          <div><b>${item.product_title}</b></div>
+          ${isFree ? `<div class="aio-freebie-tag">FREE</div>` : ``}
+          <div>₹${(item.final_line_price/100).toFixed(0)}</div>
+
+          <div class="aio-qty-row">
+            ${!isFree ? `
+              <button class="aio-qty-btn" data-minus="${item.key}">-</button>
+              <span>${item.quantity}</span>
+              <button class="aio-qty-btn" data-plus="${item.key}">+</button>
+              <span class="aio-remove-btn" data-remove="${item.key}">Remove</span>
+            ` : `<span>Qty: 1</span>`}
+          </div>
+        </div>
+      </div>
+    `;
+  });
+
+  if(!cart.items.length) html = "<p>Your cart is empty</p>";
+
+  const box = document.getElementById("aio-sidecart-items");
+  box.innerHTML = html;
+
+  document.getElementById("aio-subtotal").innerText = "₹" + (cart.total_price/100).toFixed(0);
+
+  // Bind buttons
+  box.querySelectorAll("[data-plus]").forEach(b=>{
+    b.onclick = () => changeQty(b.dataset.plus, cart.items.find(i=>i.key===b.dataset.plus).quantity + 1);
+  });
+
+  box.querySelectorAll("[data-minus]").forEach(b=>{
+    const item = cart.items.find(i=>i.key===b.dataset.minus);
+    b.onclick = () => changeQty(b.dataset.minus, Math.max(0, item.quantity - 1));
+  });
+
+  box.querySelectorAll("[data-remove]").forEach(b=>{
+    b.onclick = () => changeQty(b.dataset.remove, 0);
+  });
+}
+
+})();
+</script>
+
+{% schema %}
+{
+  "name": "AIO Side Cart",
+  "target": "body",
+  "settings": []
+}
+{% endschema %}

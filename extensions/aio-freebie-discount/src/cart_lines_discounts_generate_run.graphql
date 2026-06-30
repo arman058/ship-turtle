@@ -1,0 +1,16 @@
+query CartInput {
+  cart {
+    lines {
+      id
+      attribute(key: "_aio_freebie") {
+        key
+        value
+      }
+      cost {
+        subtotalAmount {
+          amount
+        }
+      }
+    }
+  }
+}

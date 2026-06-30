@@ -1,0 +1,43 @@
+<div id="aio-offer-ribbon-root"></div>
+
+<script>
+(function() {
+  var APP_URL = "https://foods-knowledge-essential-cruise.trycloudflare.com"; // 👈 change this
+
+  fetch(APP_URL + "/api/ribbon")
+    .then(function(res) { return res.json(); })
+    .then(function(data) {
+      if (!data.active) return;
+
+      var root = document.getElementById("aio-offer-ribbon-root");
+
+      var bar = document.createElement("div");
+      bar.innerText = data.text;
+      bar.style.background = data.bgColor;
+      bar.style.color = data.textColor;
+      bar.style.textAlign = "center";
+      bar.style.fontWeight = "bold";
+      bar.style.padding = "10px";
+      bar.style.position = "fixed";
+      bar.style.top = "0";
+      bar.style.left = "0";
+      bar.style.right = "0";
+      bar.style.zIndex = "999999";
+
+      document.body.prepend(bar);
+      document.body.style.paddingTop = "45px";
+    })
+    .catch(function(err) {
+      console.error("AIO Ribbon Load Error", err);
+    });
+})();
+</script>
+
+
+{% schema %}
+{
+  "name": "Offer Ribbon",
+  "target": "body",
+  "settings": []
+}
+{% endschema %}
